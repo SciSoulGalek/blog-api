@@ -1,6 +1,6 @@
 # Blog API
 
-A Django REST API project with a custom user model, blog content models, database seeding, and an Unfold-powered administration panel.
+A Django REST Framework project providing a RESTful blogging API with JWT authentication, post and comment management, Redis caching, and asynchronous email notifications using Celery.
 
 ## Technologies
 
@@ -8,38 +8,37 @@ A Django REST API project with a custom user model, blog content models, databas
 - Django 5.2
 - Django REST Framework
 - PostgreSQL
+- Simple JWT
+- Redis
+- Celery
 - Django Unfold
 - Faker
 
-## Project structure
+## Features
 
-```text
-blog-api/
-├── apps/
-│   ├── auths/
-│   └── blog/
-├── docs/
-│   ├── screenshots/
-│   └── erd.svg
-├── requirements/
-├── settings/
-│   ├── .env.example
-│   └── base.py
-├── templates/
-├── manage.py
-└── README.md
-```
+- Custom user model and user registration.
+- JWT authentication with access and refresh tokens.
+- User profile retrieval and updates.
+- Blog categories, tags, posts, and comments.
+- Post creation, editing, and deletion with permission checks.
+- Pagination and category-based post filtering.
+- Redis caching for category and tag lists.
+- Celery background task for email notifications when a user comments on a post.
+- Django Unfold administration panel.
+- Database seeding and custom ORM queries.
 
-## Setup
+## Project Setup
 
-### 1. Clone the repository and enter the project directory
+### 1. Clone the repository
 
-```powershell
+```bash
 git clone <repository-url>
 cd blog-api
 ```
 
-### 2. Create and activate a virtual environment
+### 2. Create a virtual environment
+
+Windows PowerShell:
 
 ```powershell
 python -m venv env
@@ -48,28 +47,27 @@ python -m venv env
 
 ### 3. Install dependencies
 
-```powershell
+```bash
 pip install -r requirements/base.txt
 pip install -r requirements/dev.txt
 ```
 
 ### 4. Configure environment variables
 
-Create your local environment file from the example:
+Create the local environment file:
 
 ```powershell
 Copy-Item settings/.env.example settings/.env
 ```
 
-Update `settings/.env` with your local PostgreSQL credentials and a private Django secret key.
-
-The environment file should contain these variables:
+Configure the variables in `settings/.env`:
 
 ```env
 BLOG_ENV_ID=local
 BLOG_SECRET_KEY=replace-with-a-secret-key
 BLOG_DEBUG=True
 BLOG_REDIS_URL=redis://localhost:6379/0
+
 BLOG_DB_NAME=blog
 BLOG_DB_USER=postgres
 BLOG_DB_PASSWORD=your-database-password
@@ -77,23 +75,224 @@ BLOG_DB_HOST=localhost
 BLOG_DB_PORT=5432
 ```
 
-Do not commit `settings/.env` or expose your real secret key or database password.
+Update the database credentials and secret key according to your local environment.
 
-### 5. Create the PostgreSQL database
+Do not commit your actual `.env` file.
 
-Create a PostgreSQL database matching `BLOG_DB_NAME` in your environment file. Make sure the configured database user has permission to access it.
+### 5. Set up PostgreSQL
 
-### 6. Apply migrations
+Create a PostgreSQL database matching `BLOG_DB_NAME` and ensure the configured database user has access to it.
 
-```powershell
+### 6. Start Redis
+
+Redis is used for caching and as the Celery message broker.
+
+Using Docker:
+
+```bash
+docker run -d --name blog-redis -p 6379:6379 redis
+```
+
+To verify that Redis is running:
+
+```bash
+docker exec blog-redis redis-cli ping
+```
+
+Expected response:
+
+```text
+PONG
+```
+
+### 7. Apply migrations
+
+```bash
 python manage.py migrate
 ```
 
-### 7. Generate sample data
+### 8. Create an administrator
 
-The seed command creates users, categories, tags, posts, and comments.
+```bash
+python manage.py createsuperuser
+```
 
-```powershell
+### 9. Run the development server
+
+```bash
+python manage.py runserver
+```
+
+The API will be available at:
+
+```text
+http://127.0.0.1:8000/
+```
+
+The administration panel is available at:
+
+```text
+http://127.0.0.1:8000/admin/
+```
+
+## Running Celery
+
+Celery processes email notifications asynchronously using Redis as its broker.
+
+Start a Celery worker in a separate terminal:
+
+```bash
+celery -A settings.celery:app worker --loglevel=info --pool=solo
+```
+
+The `solo` pool is used for compatibility with Windows.
+
+When a user submits a comment, the API sends a task to Celery. The worker retrieves the comment, identifies the post author, and sends an email notification.
+
+## API Documentation
+
+All API endpoints use the following base URLs:
+
+- Authentication: `/api/auths/v1/`
+- Blog: `/api/blog/v1/`
+
+All endpoints use HTTP methods and JSON request bodies where applicable. Paths do not require trailing slashes.
+
+### Authentication Endpoints
+
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| POST | `/api/auths/v1/users/register` | Register a new user | Public |
+| POST | `/api/auths/v1/users/login` | Authenticate a user | Public |
+| GET | `/api/auths/v1/users/me` | Retrieve the current user's profile | JWT |
+| PATCH | `/api/auths/v1/users/me` | Update the current user's profile | JWT |
+| POST | `/api/auths/v1/token/refresh` | Refresh the access token | Refresh token |
+
+#### Registration
+
+Example request:
+
+```json
+{
+  "email": "user@example.com",
+  "first_name": "John",
+  "last_name": "Smith",
+  "password": "StrongPassword123!"
+}
+```
+
+#### Login
+
+Example request:
+
+```json
+{
+  "email": "user@example.com",
+  "password": "StrongPassword123!"
+}
+```
+
+Successful login returns user information in the response body and JWT tokens in response headers:
+
+- `X-Access-Token`
+- `X-Refresh-Token`
+
+Use the access token in authenticated requests:
+
+```text
+Authorization: Bearer <access_token>
+```
+
+#### Refresh Token
+
+Send the refresh token in the request body:
+
+```json
+{
+  "refresh": "<refresh_token>"
+}
+```
+
+The new access token is returned in the `X-Access-Token` response header.
+
+Access tokens expire after 15 minutes. Refresh tokens expire after 1 day.
+
+### Blog Metadata Endpoints
+
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| GET | `/api/blog/v1/categories` | Retrieve all categories | Public |
+| GET | `/api/blog/v1/tags` | Retrieve all tags | Public |
+
+Both endpoints use Redis caching with a 10-minute expiration time.
+
+### Post Endpoints
+
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| GET | `/api/blog/v1/posts` | Retrieve published posts | Public |
+| POST | `/api/blog/v1/posts` | Create a post | JWT |
+| GET | `/api/blog/v1/posts/{id}` | Retrieve a post | Public / author |
+| PATCH | `/api/blog/v1/posts/{id}` | Update a post | Author |
+| DELETE | `/api/blog/v1/posts/{id}` | Delete a post | Author / staff |
+
+Post creation example:
+
+```json
+{
+  "title": "My First Post",
+  "body": "This is the content of my first post.",
+  "category": 1,
+  "tags": [1, 2],
+  "status": "published"
+}
+```
+
+Post listing supports pagination and category filtering.
+
+Example:
+
+```text
+GET /api/blog/v1/posts?page=2
+GET /api/blog/v1/posts?category=technology
+```
+
+Posts are ordered from newest to oldest.
+
+### Comment Endpoints
+
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| GET | `/api/blog/v1/posts/{id}/comments` | Retrieve comments for a post | Public |
+| POST | `/api/blog/v1/posts/{id}/comments` | Add a comment | JWT |
+
+Comment creation example:
+
+```json
+{
+  "body": "Great post!"
+}
+```
+
+When a comment is successfully created, a Celery task is queued to notify the post author by email. Comments written by the post author themselves do not trigger a notification.
+
+## Permissions
+
+- Anyone can register, log in, browse published posts, and retrieve categories and tags.
+- Authenticated users can manage their own profiles and create posts.
+- Only post authors can update their posts.
+- Post authors and staff users can delete posts.
+- Authors can retrieve their own draft posts.
+- Authenticated users can comment on published posts.
+- Only the post author receives notifications about comments on their posts.
+
+## Database Seeding
+
+The project includes a management command for generating sample data.
+
+Generate default sample data:
+
+```bash
 python manage.py seed
 ```
 
@@ -103,98 +302,89 @@ Default counts:
 - 100 posts
 - 500 comments
 
-Custom counts:
+Generate custom amounts:
 
-```powershell
+```bash
 python manage.py seed --users 5 --posts 20 --comments 50
 ```
 
-Clear generated blog data and reseed:
+Clear generated data and reseed:
 
-```powershell
+```bash
 python manage.py seed --clear
 ```
 
-Use custom counts while clearing:
+Existing superuser accounts are preserved.
 
-```powershell
-python manage.py seed --clear --users 5 --posts 20 --comments 50
-```
+## Django ORM Queries
 
-The `--clear` option removes comments, posts, tags, and categories, and removes non-superuser accounts. Existing superusers are preserved.
+The project includes 50 ORM queries covering:
 
-Seeded accounts use the password defined by the `SEED_PASSWORD` constant in the seed command. Change this value before using seeded accounts in any environment that matters.
-
-### 8. Create an administrator account
-
-```powershell
-python manage.py createsuperuser
-```
-
-### 9. Run the development server
-
-```powershell
-python manage.py runserver
-```
-
-Open the administration panel at:
-
-```text
-http://127.0.0.1:8000/admin/
-```
-
-### 10. Django ORM Queries
-Implemented 50 Django ORM queries in apps/blog/queries/py, covering:
-
-- Filtering, searching, sorting, pagination.
+- Filtering, searching, sorting, and pagination.
 - Model relationships and Q/F expressions.
-- Aggregation, annotations and conditional expressions.
-- Subqueries, OuterRef and Exists.
-- Database modifications: creating tags, publishing drafts, merging categories and deleting comments.
+- Aggregations and annotations.
+- Subqueries, OuterRef, and Exists.
+- Conditional expressions and database modifications.
 
-### Running queries
-```
+Run all default queries:
+
+```bash
 python manage.py queries
 ```
-### Run a specific query
-```
+
+Run a specific query:
+
+```bash
 python manage.py queries --number 6
 ```
-### Display generated SQL:
-```
+
+Display generated SQL:
+
+```bash
 python manage.py queries --number 6 --sql
 ```
-Query arguments are configured in QUERY_ARGS inside apps/blog/management/commands/queries.py
 
-Queries 40-44 modify database records and are excluded from the default execution. They must be run individually using --number
+Queries 40–44 modify database records and must be executed individually.
 
-The command displays query names, SQL query counts, result counts and sample results.
+## Administration Panel
 
-## Administration panel
+The project uses Django Unfold to provide an enhanced administration interface.
 
-The project uses Django Unfold for its administration interface.
+Features include:
 
-The admin panel provides:
-
-- A dashboard with user, post, draft, and comment statistics.
-- A chart showing posts per category.
-- A top-authors table and published/draft progress indicators.
-- Post, comment, category, and tag management.
-- Post status tabs, filters, search, comment counts, and bulk publishing actions.
-- User management, including bulk activation and deactivation.
-- Group management.
+- Dashboard with user, post, draft, and comment statistics.
+- Posts per category chart.
+- Top authors table.
+- Post and comment management.
+- Category and tag management.
+- Published and draft post filters.
+- User and group management.
 
 ## Screenshots
 
-Screenshots of the administration panel are available in `docs/screenshots/`:
+Administration panel screenshots are available in `docs/screenshots/`.
 
 | Screenshot | File |
 |---|---|
 | Dashboard | `dashboard.png` |
-| Post list and filters | `post-list.png` |
+| Post list | `post-list.png` |
 | Post edit page | `post-edit.png` |
 | User list | `user-list.png` |
 
 ## Entity-Relationship Diagram
 
 ![Blog API ERD](docs/erd.svg)
+
+## API Testing
+
+The API can be tested using Postman.
+
+The collection covers:
+
+- User registration, login, profile management, and token refresh.
+- Category and tag retrieval.
+- Post creation, retrieval, updating, deletion, and listing.
+- Comment retrieval and creation.
+
+For authenticated requests, configure the `Authorization` header with a valid access token.
+
