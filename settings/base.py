@@ -1,3 +1,5 @@
+from datetime import timedelta
+import os
 from pathlib import Path
 
 from django.urls import reverse_lazy
@@ -12,6 +14,7 @@ from settings.conf import (
     BLOG_DB_PORT,
     BLOG_DB_USER,
     BLOG_SECRET_KEY,
+    BLOG_REDIS_URL
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -79,7 +82,20 @@ DATABASES = {
     }
 }
 
-AUTH_PASSWORD_VALIDATORS = []
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
+    },
+]
 
 LANGUAGE_CODE = "en-us"
 
@@ -97,6 +113,11 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
 }
 
 UNFOLD = {
@@ -227,3 +248,16 @@ UNFOLD = {
         },
     ],
 }
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": BLOG_REDIS_URL,
+        "TIMEOUT": 600,
+    }
+}
+
+CELERY_BROKER_URL = os.getenv(
+    "BLOG_REDIS_URL",
+    "redis://localhost:6379/0"
+)
